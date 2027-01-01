@@ -16,7 +16,8 @@ async function setup(t, options = {}) {
   await db.exec(schema);
   await db.exec(schema); // must be safe to re-run
   const sent = [];
-  const tg = async (method, params) => { sent.push({ method, ...params }); if (options.refusePhotos && params.result?.type === 'photo') throw new Error('no photo'); return { id: 'prep' }; };
+  const blocked = new Set();
+  const tg = async (method, params) => { sent.push({ method, ...params }); if (blocked.has(params.chat_id)) throw Object.assign(new Error('blocked'), { code: 403 }); if (options.refusePhotos && params.result?.type === 'photo') throw new Error('no photo'); return { id: 'prep' }; };
   const app = createApp({ store: createStore(db), tg, log: { error() {} },
     config: { botToken: TOKEN, botUsername: 'b', webUrl: 'https://web.test/', adminId: 1, ...options } });
   await new Promise((r) => app.listen(0, r));
@@ -36,7 +37,7 @@ async function setup(t, options = {}) {
     }
     return last;
   };
-  return { db, sent, base, call, host, play };
+  return { db, sent, blocked, base, call, host, play };
 }
 
 test('initData: accepts genuine, rejects tampered, stale and wrong-token', () => {
@@ -235,6 +236,61 @@ test('the bell button starts the bot, which then may write and leads back to the
   assert.match(sent.at(-1).text, /🔔/);
   assert.equal(sent.at(-1).reply_markup.inline_keyboard[0][0].url, `https://t.me/b?startapp=${code}`);
   assert.equal((await call(2, 'open', { code }, quiet)).me.canWrite, true);
+});
+
+test('a host replies to a note through the bot', async (t) => {
+  const { base, call, host, play, sent, blocked } = await setup(t);
+  const code = await host(1);
+  const from = async (id, text, extra = {}) => {
+    const before = sent.length;
+    await fetch(`${base}/telegram`, { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': webhookSecret(TOKEN) },
+      body: JSON.stringify({ message: { from: { id, first_name: `U${id}` }, chat: { id, type: 'private' }, text, ...extra } }) });
+    return sent.slice(before);
+  };
+  await play(2, code, 5);
+  const guest = (await call(1, 'open')).table.guests[0].id;
+  const start = `/start javob_${guest}`;
+  assert.match((await from(1, start))[0].text, /topilmadi/); // no note yet
+  await call(2, 'sit', { code, dish: 'osh', note: 'Baxtli bo‘l!' });
+
+  // Typing straight away.
+  const [question] = await from(1, start);
+  assert.match(question.text, /U2 yozuviga javob:\n«Baxtli bo‘l!»/);
+  const { offset, length } = question.entities[0];
+  assert.equal(question.text.slice(offset, offset + length), 'U2');
+  assert.match((await from(1, undefined, { photo: [] }))[0].text, /faqat matn/);
+  const [reply, done] = await from(1, 'Rahmat, <b>do‘stim</b>');
+  assert.equal(reply.chat_id, 2);
+  assert.match(reply.text, /U1 yozuvingizga javob berdi:\n\nRahmat, <b>do‘stim<\/b>/);
+  assert.equal(reply.parse_mode, undefined);
+  assert.equal(done.chat_id, 1);
+  // The next message is an ordinary one again, but answering the old question still works.
+  assert.ok((await from(1, 'salom')).every((m) => m.chat_id === 1));
+  const asked = { reply_to_message: { from: { username: 'b' }, entities: question.entities } };
+  assert.equal((await from(1, 'Yana', asked))[0].chat_id, 2);
+
+  // Nobody else can use the question to write to this guest.
+  assert.ok((await from(3, 'Hey', asked)).every((m) => m.chat_id === 3));
+  assert.ok((await from(3, start)).every((m) => m.chat_id === 3));
+
+  for (let i = 0; i < 3; i++) await from(1, 'Yana', asked);
+  assert.match((await from(1, 'Yana', asked)).at(-1).text, /bugun yetarlicha/);
+
+  // Someone who never started the bot, or has blocked it.
+  const quiet = { allows_write_to_pm: undefined };
+  await call(4, 'play', { code }, quiet);
+  for (let step = 0; step < 10; step++) await call(4, 'answer', { code, step, choice: 0 }, quiet);
+  await call(4, 'sit', { code, dish: 'osh', note: 'Salom' }, quiet);
+  const second = (await call(1, 'open')).table.guests.find((g) => g.name === 'U4').id;
+  const [told, ...rest] = await from(1, `/start javob_${second}`);
+  assert.match(told.text, /U4 hali botni boshlamagan/);
+  assert.ok(decodeURIComponent(told.reply_markup.inline_keyboard[0][0].url).includes(`start=xabar_${code}`));
+  assert.equal(rest.length, 0);
+  await from(4, `/start xabar_${code}`);
+  assert.match((await from(1, `/start javob_${second}`))[0].text, /yozuviga javob/);
+  blocked.add(4);
+  const after = await from(1, 'Salom!');
+  assert.match(after.at(-1).text, /U4 hali botni boshlamagan/);
 });
 
 test('busy hosts are not flooded', async (t) => {

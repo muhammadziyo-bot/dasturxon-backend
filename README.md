@@ -57,6 +57,11 @@ To try it in real Telegram from your computer, see `dev/phone.js`.
 "Send" and "Post to my story" share a picture of the table, drawn by `src/card.js` from the
 dishes in `src/art.js`, a copy of the frontend's `art.js`. If it cannot be made or sent, people share a text link instead.
 
+## Replying to notes
+
+A host can answer a guest's note through the bot. The bot passes the reply on and does not store it. It
+reaches only people who started the bot; otherwise the host is told. At most 5 a day to the same guest.
+
 ## Is it growing?
 
 Send `/stats` to the bot from the `ADMIN_ID` account. **Growth factor** is how many new tables each

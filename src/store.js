@@ -100,7 +100,7 @@ export function createStore(db) {
     },
     async guestByCode(hostId, code) {
       return fixUser(await one(
-        `select u.* from guests g join users u on u.id = g.guest_id
+        `select u.*, g.note from guests g join users u on u.id = g.guest_id
          where g.host_id = $1 and u.code = $2 and not g.removed`, [hostId, code]));
     },
     removeGuest: (hostId, guestId) =>

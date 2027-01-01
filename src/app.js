@@ -11,6 +11,7 @@ class Refuse extends Error {
 
 const MAX_BODY = 64 * 1024;
 const CARDS_KEPT = 200;
+const REPLIES_A_DAY = 5; // from one host to one guest
 const RATE = { max: 90, windowMs: 60_000 };
 
 /**
@@ -216,10 +217,73 @@ export function createApp({ store, tg, config, log = console }) {
     },
   };
 
+  // Hosts answer a guest's note through the bot. The bot's question carries the guest's code in a link, so
+  // an answer to it is enough; `answering` is for people who just type. Replies are passed on, never stored.
+  const answering = new Map(); // host id -> guest code
+  const replies = new Map(); // "host:guest" -> how many today
+  setInterval(() => { answering.clear(); replies.clear(); }, 24 * 3600_000).unref();
+
+  const tell = (id, text, reply_markup) => tg('sendMessage', { chat_id: id, text, reply_markup });
+  const askToStart = (host, guest) => tell(host.id, t.reply.notStarted(guest.name), { inline_keyboard: [[{
+    text: t.reply.tell,
+    url: `https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${botUsername}?start=xabar_${host.code}`)}&text=${encodeURIComponent(t.reply.tellText)}`,
+  }]] });
+
+  async function askForReply(host, code) {
+    answering.delete(host.id);
+    const guest = await store.guestByCode(host.id, code);
+    if (!guest?.note) return tell(host.id, t.reply.gone);
+    if (!guest.can_write) return askToStart(host, guest);
+    answering.set(host.id, code);
+    return tg('sendMessage', {
+      chat_id: host.id, text: t.reply.before + guest.name + t.reply.ask(guest.note),
+      entities: [{ type: 'text_link', offset: t.reply.before.length, length: guest.name.length, url: `https://t.me/${botUsername}?start=javob_${code}` }],
+      link_preview_options: { is_disabled: true },
+      reply_markup: { force_reply: true, input_field_placeholder: t.reply.hint },
+    });
+  }
+
+  async function sendReply(host, code, text) {
+    if (!text) return tell(host.id, t.reply.textOnly);
+    answering.delete(host.id);
+    const guest = await store.guestByCode(host.id, code); // also proves it is this host's guest
+    if (!guest?.note) return tell(host.id, t.reply.gone);
+    if (!guest.can_write) return askToStart(host, guest);
+    const pair = `${host.id}:${guest.id}`;
+    const count = replies.get(pair) ?? 0;
+    if (count >= REPLIES_A_DAY) return tell(host.id, t.reply.tooMany);
+    try {
+      await tell(guest.id, t.reply.got(host.name, text.slice(0, 2000)), { inline_keyboard: [[{ text: t.back, url: link(host.code) }]] });
+    } catch (e) {
+      if (e.code !== 403) { log.error('reply failed:', e.message); return tell(host.id, t.reply.failed); }
+      await store.setCanWrite(guest.id, false); // blocked the bot, or never started it
+      return askToStart(host, guest);
+    }
+    replies.set(pair, count + 1);
+    return tell(host.id, t.reply.sent(guest.name));
+  }
+
+  /** The guest whose note this message answers, if any. */
+  function answeredGuest(m) {
+    if (m.text?.startsWith('/')) return null;
+    const asked = m.reply_to_message;
+    if (asked?.from?.username === botUsername) {
+      const url = asked.entities?.find((e) => e.type === 'text_link')?.url;
+      const code = /[?&]start=javob_([a-z0-9]{9})$/.exec(url ?? '')?.[1];
+      if (code) return code;
+    }
+    return answering.get(m.from.id) ?? null;
+  }
+
   async function onUpdate(update) {
     const m = update.message;
     if (!m?.from || m.chat?.type !== 'private') return;
-    await store.upsertUser({ id: m.from.id, name: fullName(m.from), canWrite: true });
+    const me = await store.upsertUser({ id: m.from.id, name: fullName(m.from), canWrite: true });
+    const noteBy = /^\/start javob_([a-z0-9]{9})$/.exec(m.text ?? '')?.[1];
+    if (noteBy) { await askForReply(me, noteBy); return; }
+    const guestCode = answeredGuest(m);
+    if (guestCode) { await sendReply(me, guestCode, m.text?.trim()); return; }
+    answering.delete(me.id); // any other command ends it
     if (m.text === '/stats' && adminId && m.from.id === adminId) {
       await tg('sendMessage', { chat_id: m.chat.id, text: t.stats(await store.stats()) });
       return;
