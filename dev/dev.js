@@ -35,6 +35,7 @@ for (const [id, score] of [[3, 7], [4, 9], [5, 8], [6, 5], [7, 6], [8, 3]]) {
   for (let step = 0; step < 10; step++) await store.answer(1, id, step, step < score);
   await store.sit(1, id, DISHES[(id * 5) % 12], id % 2 ? 'Har doim birga bo‘laylik!' : '');
 }
+await db.exec("update guests set started_at = finished_at - (20 + guest_id * 7) * interval '1 second'");
 const demoCode = (await store.userById(1)).code;
 
 const shim = `
@@ -59,7 +60,7 @@ const shim = `
     ready: noop, expand: noop, setHeaderColor: noop, setBackgroundColor: noop, setBottomBarColor: noop,
     isVersionAtLeast: () => false, BackButton: { show: noop, hide: noop, onClick: noop },
     HapticFeedback: { impactOccurred: noop, notificationOccurred: noop, selectionChanged: noop },
-    openTelegramLink: (link) => (link.includes('/share/') ? shareWindow(link) : alert('Telegram: ' + link)),
+    openLink: (link) => open(link), openTelegramLink: (link) => (link.includes('/share/') ? shareWindow(link) : alert('Telegram: ' + link)),
     showConfirm: (m, cb) => cb(confirm(m)),
   } };`;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };

@@ -106,6 +106,8 @@ test('seating: best score, then fastest; the beaten leader is told', async (t) =
                  update guests set started_at = finished_at - interval '20 seconds' where guest_id = 4`);
   const { table } = await call(1, 'open');
   assert.deepEqual(table.guests.map((g) => [g.name, g.seat]), [['U4', 1], ['U3', 2], ['U2', 3]]);
+  assert.deepEqual(table.guests.slice(0, 2).map((g) => g.time), [20, 90]);
+  assert.equal((await call(3, 'play', { code })).time, 90);
 });
 
 test('quiz can change until someone starts it, then locks', async (t) => {
@@ -191,6 +193,13 @@ test('sharing a picture: public address, two buttons, text if anything fails', a
   assert.equal(picture.headers.get('content-type'), 'image/jpeg');
   assert.ok((await picture.arrayBuffer()).byteLength > 10_000);
   assert.equal((await fetch(`${base}/card/${'0'.repeat(40)}.jpg`)).status, 404);
+
+  const tall = (await call(2, 'card', { code, tall: true })).url;
+  assert.notEqual(tall, url);
+  const saved = await fetch(`${tall.replace('https://api.test', base)}?save`);
+  assert.match(saved.headers.get('content-disposition'), /attachment/);
+  assert.equal(saved.headers.get('access-control-allow-origin'), '*');
+  await saved.arrayBuffer();
 
   await call(2, 'share', { code });
   const { result } = sent.at(-1);

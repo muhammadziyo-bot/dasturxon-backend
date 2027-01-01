@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { choosePlates, cleanName, drawCard } from '../src/card.js';
+import { choosePlates, clock, cleanName, drawCard } from '../src/card.js';
 
 test('names keep letters the fonts have and lose symbols they lack', () => {
   assert.equal(cleanName('muhammadziyo \uF8FF'), 'muhammadziyo');
@@ -8,6 +8,10 @@ test('names keep letters the fonts have and lose symbols they lack', () => {
   assert.equal(cleanName('𝓙𝓪𝓼𝓾𝓻'), 'Jasur');
   assert.equal(cleanName('Ўткир  O‘g‘li'), 'Ўткир O‘g‘li');
   assert.equal(cleanName('🔥🔥'), '');
+});
+
+test('times read like a clock', () => {
+  assert.deepEqual([5, 42, 125, 3661].map(clock), ['0:05', '0:42', '2:05', '1:01:01']);
 });
 
 test('the sharer is always at the table in the picture', () => {

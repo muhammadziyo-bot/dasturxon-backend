@@ -49,7 +49,8 @@ export function createStore(db) {
     async seats(hostId, viewerId) {
       const rows = await all(
         `with s as (
-           select g.guest_id, g.dish, g.note, g.score, u.name, u.photo_url, u.code,
+           select g.guest_id, g.dish, g.note, g.score, u.name,
+             extract(epoch from g.finished_at - g.started_at)::int as time, u.photo_url, u.code,
              row_number() over (order by g.score desc, g.finished_at - g.started_at, g.guest_id)::int as seat,
              count(*) over ()::int as total
            from guests g join users u on u.id = g.guest_id
@@ -59,7 +60,7 @@ export function createStore(db) {
       const guests = rows.map((r) => {
         const mine = Number(r.guest_id) === viewerId;
         return {
-          id: r.code, name: r.name, photo: r.photo_url, dish: r.dish, score: r.score, seat: r.seat, mine,
+          id: r.code, name: r.name, photo: r.photo_url, dish: r.dish, score: r.score, time: r.time, seat: r.seat, mine,
           hasNote: r.note !== '',
           // Notes are private between the guest and the host.
           note: viewerId === hostId || mine ? r.note : undefined,
@@ -68,7 +69,9 @@ export function createStore(db) {
       return { total: rows[0]?.total ?? 0, guests };
     },
 
-    playOf: (hostId, guestId) => one('select * from guests where host_id = $1 and guest_id = $2', [hostId, guestId]),
+    playOf: (hostId, guestId) => one(
+      `select *, extract(epoch from coalesce(finished_at, now()) - started_at)::int as time
+       from guests where host_id = $1 and guest_id = $2`, [hostId, guestId]),
     /** Starts the clock on the first call; later calls resume the same single attempt. */
     async startPlay(hostId, guestId) {
       await all('insert into guests (host_id, guest_id) values ($1, $2) on conflict do nothing', [hostId, guestId]);

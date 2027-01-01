@@ -59,10 +59,10 @@ export function createApp({ store, tg, config, log = console }) {
   // Pictures of tables, by an address nobody can guess. Telegram copies one when it is sent, so
   // memory is enough: after a restart they are simply drawn again.
   const cards = new Map();
-  async function cardUrl(host, me, play) {
+  async function cardUrl(host, me, play, tall = false) {
     const { guests } = await store.seats(host.id, me.id);
     const facts = {
-      bot: botUsername, host: host.name, sharer: me.name, cloth: host.cloth, score: play?.score,
+      bot: botUsername, host: host.name, sharer: me.name, cloth: host.cloth, score: play?.score, time: play?.time, tall,
       guests: guests.map(({ seat, dish, mine }) => ({ seat, dish, mine })),
     };
     const id = createHash('sha256').update(`card:${botToken}:${host.code}:${JSON.stringify(facts)}`).digest('hex').slice(0, 40);
@@ -146,7 +146,7 @@ export function createApp({ store, tg, config, log = console }) {
       }
       if (play.removed) throw new Refuse('closed', 403);
       return {
-        step: play.step, score: play.score, done: !!play.finished_at,
+        step: play.step, score: play.score, time: play.time, done: !!play.finished_at,
         question: play.finished_at ? null : hideAnswer(host.quiz[play.step]),
       };
     },
@@ -182,10 +182,11 @@ export function createApp({ store, tg, config, log = console }) {
       await store.removeGuest(me.id, guest.id);
       return { table: await view(me, me) };
     },
-    /** The picture that will be sent, for the preview and for Stories. Null if it cannot be made. */
-    async card(me, { code }) {
+    /** The picture that will be sent, for the preview and for Stories. Null if it cannot be made.
+     *  `tall` is the shape of an Instagram story, with a marked place for the link. */
+    async card(me, { code, tall }) {
       const { host, play } = await sharing(me, code);
-      return { url: publicUrl ? await cardUrl(host, me, play) : null };
+      return { url: publicUrl ? await cardUrl(host, me, play, tall === true) : null };
     },
     /** A message inviting people to a table: the sender's own, or one whose quiz they just finished. */
     async share(me, { code }) {
@@ -239,7 +240,7 @@ export function createApp({ store, tg, config, log = console }) {
   }
 
   async function handle(req, res, path) {
-    if (path === '/health') return {};
+    if (path === '/health') return { version: process.env.RENDER_GIT_COMMIT?.slice(0, 7) }; // set by Render
     if (req.method !== 'POST') throw new Refuse('not_found', 404);
 
     if (path === '/telegram') {
@@ -280,9 +281,13 @@ export function createApp({ store, tg, config, log = console }) {
       }).end();
       return;
     }
-    const card = req.method === 'GET' && cards.get(/^\/card\/([a-f0-9]{40})\.jpg$/.exec(req.url)?.[1]);
+    const card = req.method === 'GET' && cards.get(/^\/card\/([a-f0-9]{40})\.jpg(\?save)?$/.exec(req.url)?.[1]);
     if (card) {
-      res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': card.length, 'cache-control': 'public, max-age=86400' }).end(card);
+      res.writeHead(200, {
+        'content-type': 'image/jpeg', 'content-length': card.length, 'cache-control': 'public, max-age=86400',
+        'access-control-allow-origin': '*', // the app and Telegram's web version save it
+        ...(req.url.endsWith('?save') && { 'content-disposition': 'attachment; filename="dasturxon.jpg"' }),
+      }).end(card);
       return;
     }
     let status = 200;
