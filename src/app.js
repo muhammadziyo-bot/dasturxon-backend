@@ -1,0 +1,298 @@
+import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
+import { verifyInitData } from './auth.js';
+import { CLOTHS, DISHES, QUIZ_LENGTH } from './store.js';
+import { t } from './messages.js';
+import { drawCard } from './card.js';
+
+class Refuse extends Error {
+  constructor(code, status = 400) { super(code); this.status = status; }
+}
+
+const MAX_BODY = 64 * 1024;
+const CARDS_KEPT = 200;
+const RATE = { max: 90, windowMs: 60_000 };
+
+/**
+ * A question is either a ready-made pair of option ids ({ a: 'osh', b: 'manti' }), which the app
+ * translates and draws, or the host's own words ({ custom: true, q, a, b }). `pick` is the answer.
+ */
+export function cleanQuiz(raw) {
+  if (!Array.isArray(raw) || raw.length !== QUIZ_LENGTH) throw new Refuse('bad_input');
+  const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+  return raw.map((item) => {
+    const { a, b, pick, custom } = item ?? {};
+    if (pick !== 0 && pick !== 1) throw new Refuse('bad_input');
+    if (custom) {
+      const own = { custom: true, q: text(item.q, 90), a: text(a, 28), b: text(b, 28), pick };
+      if (!own.a || !own.b) throw new Refuse('bad_input');
+      return own;
+    }
+    if (![a, b].every((id) => typeof id === 'string' && /^[a-z]{2,16}$/.test(id))) throw new Refuse('bad_input');
+    return { a, b, pick };
+  });
+}
+/** What a player may see: everything except the answer. */
+const hideAnswer = ({ pick, ...question }) => question;
+
+export const webhookSecret = (token) => createHash('sha256').update(`webhook:${token}`).digest('hex');
+
+async function readJson(req) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    if ((size += chunk.length) > MAX_BODY) throw new Refuse('too_big', 413);
+    chunks.push(chunk);
+  }
+  let body;
+  try { body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); } catch { throw new Refuse('bad_json'); }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Refuse('bad_json');
+  return body;
+}
+
+export function createApp({ store, tg, config, log = console }) {
+  // testMode lifts the fair-play limits: replays, editing a started quiz, and the rate limit.
+  const { botToken, botUsername, webUrl, adminId, publicUrl, testMode = false } = config;
+  const webOrigin = new URL(webUrl).origin;
+  const link = (code) => `https://t.me/${botUsername}?startapp=${code}`;
+
+  // Pictures of tables, by an address nobody can guess. Telegram copies one when it is sent, so
+  // memory is enough: after a restart they are simply drawn again.
+  const cards = new Map();
+  async function cardUrl(host, me, play) {
+    const { guests } = await store.seats(host.id, me.id);
+    const facts = {
+      bot: botUsername, host: host.name, sharer: me.name, cloth: host.cloth, score: play?.score,
+      guests: guests.map(({ seat, dish, mine }) => ({ seat, dish, mine })),
+    };
+    const id = createHash('sha256').update(`card:${botToken}:${host.code}:${JSON.stringify(facts)}`).digest('hex').slice(0, 40);
+    const jpeg = cards.get(id) ?? await drawCard(facts);
+    cards.delete(id);
+    cards.set(id, jpeg); // newest last
+    if (cards.size > CARDS_KEPT) cards.delete(cards.keys().next().value);
+    return `${publicUrl}/card/${id}.jpg`;
+  }
+
+  const hits = new Map();
+  setInterval(() => hits.clear(), RATE.windowMs).unref();
+  const limit = (id) => {
+    const n = (hits.get(id) ?? 0) + 1;
+    hits.set(id, n);
+    if (n > RATE.max) throw new Refuse('slow_down', 429);
+  };
+
+  // Never awaited by a request: a slow or failed message must not break the app.
+  async function notify(user, text, code) {
+    if (!user?.can_write) return;
+    try {
+      await tg('sendMessage', {
+        chat_id: user.id, text,
+        reply_markup: { inline_keyboard: [[{ text: t.see, url: link(code) }]] },
+      });
+    } catch (e) {
+      if (e.code === 403) await store.setCanWrite(user.id, false).catch(() => {});
+      else log.error('notify failed:', e.message);
+    }
+  }
+
+  async function view(host, me) {
+    const own = host.id === me.id;
+    const [seats, play, locked] = await Promise.all([
+      store.seats(host.id, me.id), own ? null : store.playOf(host.id, me.id), own && !testMode ? store.isLocked(host.id) : false,
+    ]);
+    return {
+      code: host.code, name: host.name, photo: host.photo_url, cloth: host.cloth, own, ...seats,
+      play: play && !(testMode && play.removed) && { step: play.step, score: play.score, done: !!play.finished_at, closed: play.removed },
+      ...(own && { locked, quiz: host.quiz }),
+      ...(testMode && { canReplay: true }),
+    };
+  }
+  const meView = (u) => ({ code: u.code, name: u.name, hosting: !!u.hosted_at, canWrite: u.can_write });
+  async function hostFor(code) {
+    const host = typeof code === 'string' ? await store.hostByCode(code) : null;
+    if (!host) throw new Refuse('no_table', 404);
+    return host;
+  }
+
+  /** Only the host, or someone who finished the quiz and was not removed, may share a table. */
+  async function sharing(me, code) {
+    const host = await hostFor(code);
+    const play = host.id === me.id ? null : await store.playOf(host.id, me.id);
+    if (host.id !== me.id && (!play?.finished_at || play.removed)) throw new Refuse('bad_input');
+    return { host, play };
+  }
+
+  const api = {
+    async open(me, { code }) {
+      if (isNewTable(code)) code = ''; // the "lay my own table" button
+      let host = typeof code === 'string' && code ? await store.hostByCode(code) : null;
+      const missing = !!code && !host;
+      if (!host && me.hosted_at) host = me;
+      return { bot: botUsername, me: meView(me), missing, table: host && await view(host, me) };
+    },
+    async host(me, { cloth, quiz }) {
+      if (!CLOTHS.includes(cloth)) throw new Refuse('bad_input');
+      const host = await store.host(me.id, cloth, cleanQuiz(quiz), testMode);
+      if (!host) throw new Refuse('locked', 409);
+      return { me: meView(host), table: await view(host, host) };
+    },
+    async play(me, { code, again }) {
+      const host = await hostFor(code);
+      if (host.id === me.id) throw new Refuse('own_table');
+      let play = await store.startPlay(host.id, me.id);
+      if (testMode && (again === true || play.removed)) {
+        await store.forgetPlay(host.id, me.id);
+        play = await store.startPlay(host.id, me.id);
+      }
+      if (play.removed) throw new Refuse('closed', 403);
+      return {
+        step: play.step, score: play.score, done: !!play.finished_at,
+        question: play.finished_at ? null : hideAnswer(host.quiz[play.step]),
+      };
+    },
+    async answer(me, { code, step, choice }) {
+      if (!Number.isInteger(step) || !(step >= 0 && step < QUIZ_LENGTH) || (choice !== 0 && choice !== 1)) throw new Refuse('bad_input');
+      const host = await hostFor(code);
+      const { pick } = host.quiz[step];
+      const play = await store.answer(host.id, me.id, step, choice === pick);
+      if (!play) throw new Refuse('stale', 409);
+      const result = { right: choice === pick, pick, step: play.step, score: play.score, done: !!play.finished_at };
+      if (!result.done) return { ...result, question: hideAnswer(host.quiz[play.step]) };
+
+      const table = await view(host, me);
+      const { total } = table;
+      // Every one of the first five, then every fifth, so popular hosts aren't flooded.
+      if (total <= 5 || total % 5 === 0) notify(host, t.played(me.name, play.score, total), host.code);
+      // Scores never change, so each person can lose a given To‘r, and hear about it, only once.
+      if (total > 1 && table.guests[0].mine) {
+        const beaten = await store.guestAtSeat(host.id, 2);
+        notify(beaten, t.beaten(me.name, host.name), host.code);
+      }
+      return { ...result, table };
+    },
+    async sit(me, { code, dish, note = '' }) {
+      if (!DISHES.includes(dish) || typeof note !== 'string') throw new Refuse('bad_input');
+      const host = await hostFor(code);
+      if (!await store.sit(host.id, me.id, dish, note.trim().slice(0, 140))) throw new Refuse('closed', 403);
+      return { table: await view(host, me) };
+    },
+    async remove(me, { guest: guestCode }) {
+      const guest = typeof guestCode === 'string' ? await store.guestByCode(me.id, guestCode) : null;
+      if (!guest) throw new Refuse('no_guest', 404);
+      await store.removeGuest(me.id, guest.id);
+      return { table: await view(me, me) };
+    },
+    /** The picture that will be sent, for the preview and for Stories. Null if it cannot be made. */
+    async card(me, { code }) {
+      const { host, play } = await sharing(me, code);
+      return { url: publicUrl ? await cardUrl(host, me, play) : null };
+    },
+    /** A message inviting people to a table: the sender's own, or one whose quiz they just finished. */
+    async share(me, { code }) {
+      const { host, play } = await sharing(me, code);
+      const text = play ? t.brag(play.score, host.name) : t.invite(me.name);
+      const prepare = async (result) => {
+        const { id } = await tg('savePreparedInlineMessage', {
+          user_id: me.id, result: { id: host.code, title: t.title, ...result },
+          allow_user_chats: true, allow_group_chats: true, allow_channel_chats: true,
+        });
+        return { id };
+      };
+      if (publicUrl) {
+        try {
+          const url = await cardUrl(host, me, play);
+          return await prepare({
+            type: 'photo', photo_url: url, thumbnail_url: url, photo_width: 1080, photo_height: 1350, caption: text,
+            reply_markup: { inline_keyboard: [
+              [{ text: t.sitDown, url: link(host.code), style: 'success' }],
+              [{ text: t.layOwn, url: link(`new_${host.code}`), style: 'primary' }],
+            ] },
+          });
+        } catch (e) { log.error('picture not shared, sending text:', e.message); }
+      }
+      // The visible link makes Telegram add its own card with the bot's picture and a Launch button.
+      return prepare({ type: 'article', input_message_content: { message_text: `${text}\n${link(host.code)}` } });
+    },
+    // The client calls this after Telegram's own permission popup was accepted.
+    async writable(me) {
+      await store.setCanWrite(me.id, true);
+      return {};
+    },
+  };
+
+  async function onUpdate(update) {
+    const m = update.message;
+    if (!m?.from || m.chat?.type !== 'private') return;
+    await store.upsertUser({ id: m.from.id, name: fullName(m.from), canWrite: true });
+    if (m.text === '/stats' && adminId && m.from.id === adminId) {
+      await tg('sendMessage', { chat_id: m.chat.id, text: t.stats(await store.stats()) });
+      return;
+    }
+    await tg('sendMessage', {
+      chat_id: m.chat.id, text: t.start,
+      reply_markup: { inline_keyboard: [[{ text: t.open, web_app: { url: webUrl } }]] },
+    });
+  }
+
+  async function handle(req, res, path) {
+    if (path === '/health') return {};
+    if (req.method !== 'POST') throw new Refuse('not_found', 404);
+
+    if (path === '/telegram') {
+      if (req.headers['x-telegram-bot-api-secret-token'] !== webhookSecret(botToken)) throw new Refuse('forbidden', 403);
+      const update = await readJson(req);
+      // Always acknowledge, or Telegram keeps redelivering the same failing update.
+      await onUpdate(update).catch((e) => log.error('update failed:', e.message));
+      return {};
+    }
+
+    const name = /^\/api\/([a-z]+)$/.exec(path)?.[1];
+    if (!name || !Object.hasOwn(api, name)) throw new Refuse('not_found', 404);
+    const [scheme, initData] = (req.headers.authorization ?? '').split(/ (.*)/s);
+    const user = scheme === 'tma' ? verifyInitData(initData ?? '', botToken) : null;
+    if (!user) throw new Refuse('unauthorized', 401);
+    if (!testMode) limit(user.id);
+    const body = await readJson(req);
+
+    // Credit whoever's link brought a first-time user. Ignored for existing users.
+    const inviter = name === 'open' && typeof body.code === 'string' ? await store.hostByCode(body.code.replace(/^new_/, '')) : null;
+    const me = await store.upsertUser({
+      id: user.id, name: fullName(user), photo: user.photo_url,
+      canWrite: user.allows_write_to_pm === true,
+      invitedBy: inviter && inviter.id !== user.id ? inviter.id : null,
+    });
+    return api[name](me, body);
+  }
+
+  return createServer(async (req, res) => {
+    const headers = {
+      'content-type': 'application/json', 'cache-control': 'no-store',
+      'access-control-allow-origin': webOrigin, vary: 'Origin',
+    };
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        ...headers, 'access-control-allow-methods': 'POST',
+        'access-control-allow-headers': 'authorization, content-type', 'access-control-max-age': '86400',
+      }).end();
+      return;
+    }
+    const card = req.method === 'GET' && cards.get(/^\/card\/([a-f0-9]{40})\.jpg$/.exec(req.url)?.[1]);
+    if (card) {
+      res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': card.length, 'cache-control': 'public, max-age=86400' }).end(card);
+      return;
+    }
+    let status = 200;
+    let body;
+    try {
+      body = await handle(req, res, req.url.split('?')[0]);
+    } catch (e) {
+      status = e instanceof Refuse ? e.status : 500;
+      if (status === 500) log.error(e);
+      body = { error: e instanceof Refuse ? e.message : 'internal' };
+    }
+    res.writeHead(status, headers).end(JSON.stringify(body));
+  });
+}
+
+const isNewTable = (code) => typeof code === 'string' && code.startsWith('new_');
+const fullName = (u) => [u.first_name, u.last_name].filter(Boolean).join(' ').trim().slice(0, 64) || 'Mehmon';

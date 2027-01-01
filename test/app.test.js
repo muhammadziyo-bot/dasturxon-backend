@@ -1,0 +1,239 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
+import { cleanQuiz, createApp, webhookSecret } from '../src/app.js';
+import { signInitData, verifyInitData } from '../src/auth.js';
+import { createStore } from '../src/store.js';
+
+const TOKEN = '1:test';
+const schema = await readFile(new URL('../database/schema.sql', import.meta.url), 'utf8');
+
+const QUIZ = Array.from({ length: 10 }, (_, i) => ({ a: 'osh', b: 'manti', pick: i % 2 }));
+
+async function setup(t, options = {}) {
+  const db = new PGlite();
+  await db.exec(schema);
+  await db.exec(schema); // must be safe to re-run
+  const sent = [];
+  const tg = async (method, params) => { sent.push({ method, ...params }); if (options.refusePhotos && params.result?.type === 'photo') throw new Error('no photo'); return { id: 'prep' }; };
+  const app = createApp({ store: createStore(db), tg, log: { error() {} },
+    config: { botToken: TOKEN, botUsername: 'b', webUrl: 'https://web.test/', adminId: 1, ...options } });
+  await new Promise((r) => app.listen(0, r));
+  t.after(async () => { app.closeAllConnections(); app.close(); await db.close(); });
+  const base = `http://localhost:${app.address().port}`;
+  const call = async (id, name, body = {}, extra = {}) => {
+    const init = signInitData({ id, first_name: `U${id}`, allows_write_to_pm: true, ...extra }, TOKEN);
+    const res = await fetch(`${base}/api/${name}`, { method: 'POST', headers: { authorization: `tma ${init}` }, body: JSON.stringify(body) });
+    return { status: res.status, ...(await res.json()) };
+  };
+  const host = async (id) => (await call(id, 'host', { cloth: 'atlas', quiz: QUIZ })).me.code;
+  /** Plays the whole quiz, getting exactly `score` right. */
+  const play = async (id, code, score) => {
+    let last = await call(id, 'play', { code });
+    for (let step = 0; step < 10; step++) {
+      last = await call(id, 'answer', { code, step, choice: step < score ? QUIZ[step].pick : 1 - QUIZ[step].pick });
+    }
+    return last;
+  };
+  return { db, sent, base, call, host, play };
+}
+
+test('initData: accepts genuine, rejects tampered, stale and wrong-token', () => {
+  const good = signInitData({ id: 5, first_name: 'A' }, TOKEN);
+  assert.equal(verifyInitData(good, TOKEN).id, 5);
+  assert.equal(verifyInitData(good.replace('5', '6'), TOKEN), null);
+  assert.equal(verifyInitData(good, 'other'), null);
+  assert.equal(verifyInitData('', TOKEN), null);
+  assert.equal(verifyInitData(signInitData({ id: 5 }, TOKEN, 1000), TOKEN), null);
+});
+
+test('API refuses unsigned calls, unknown and inherited method names', async (t) => {
+  const { base, call } = await setup(t);
+  assert.equal((await fetch(`${base}/api/open`, { method: 'POST' })).status, 401);
+  assert.equal((await call(1, 'constructor')).status, 404);
+});
+
+test('invite loop: host, friend plays, friend becomes host with credit', async (t) => {
+  const { db, sent, call, host, play } = await setup(t);
+  assert.equal((await call(1, 'open')).table, null);
+  const code = await host(1);
+  assert.equal((await call(2, 'open', { code })).table.own, false);
+  const end = await play(2, code, 7);
+  assert.equal(end.done, true);
+  assert.equal(end.score, 7);
+  assert.equal(end.table.total, 1);
+  assert.match(sent.find((m) => m.chat_id === 1).text, /7\/10/);
+  await host(2);
+  assert.equal(Number((await db.query('select invited_by from users where id = 2')).rows[0].invited_by), 1);
+});
+
+test('answers never reach a player before they answer', async (t) => {
+  const { call, host } = await setup(t);
+  const code = await host(1);
+  const seen = [await call(2, 'open', { code }), await call(2, 'play', { code })];
+  assert.ok(!JSON.stringify(seen).includes('pick'));
+  assert.equal('quiz' in seen[0].table, false);
+  const reply = await call(2, 'answer', { code, step: 0, choice: 1 });
+  assert.equal(reply.right, false);
+  assert.equal(reply.pick, 0);
+  assert.equal('pick' in reply.question, false);
+});
+
+test('one attempt: no double answers, skipping or replaying; leaving and returning resumes', async (t) => {
+  const { call, host, play } = await setup(t);
+  const code = await host(1);
+  assert.equal((await call(2, 'answer', { code, step: 0, choice: 0 })).error, 'stale'); // not started
+  await call(2, 'play', { code });
+  const twice = await Promise.all([0, 1].map((choice) => call(2, 'answer', { code, step: 0, choice })));
+  assert.deepEqual(twice.map((r) => r.status).sort(), [200, 409]);
+  assert.equal((await call(2, 'answer', { code, step: 9, choice: 0 })).error, 'stale');
+  assert.equal((await call(2, 'play', { code })).step, 1);
+  assert.equal((await call(2, 'open', { code })).table.total, 0); // no seat until finished
+  await play(3, code, 4);
+  assert.equal((await play(3, code, 10)).error, 'stale');
+  assert.equal((await call(3, 'play', { code })).score, 4);
+});
+
+test('seating: best score, then fastest; the beaten leader is told', async (t) => {
+  const { db, call, host, play, sent } = await setup(t);
+  const code = await host(1);
+  await play(2, code, 6);
+  await play(3, code, 9);
+  assert.equal(sent.filter((m) => m.chat_id === 2).length, 1);
+  await play(4, code, 9);
+  await db.exec(`update guests set started_at = finished_at - interval '90 seconds' where guest_id = 3;
+                 update guests set started_at = finished_at - interval '20 seconds' where guest_id = 4`);
+  const { table } = await call(1, 'open');
+  assert.deepEqual(table.guests.map((g) => [g.name, g.seat]), [['U4', 1], ['U3', 2], ['U2', 3]]);
+});
+
+test('quiz can change until someone starts it, then locks', async (t) => {
+  const { call, host } = await setup(t);
+  const code = await host(1);
+  assert.equal((await call(1, 'host', { cloth: 'anor', quiz: QUIZ })).table.locked, false);
+  await call(2, 'play', { code });
+  assert.equal((await call(1, 'host', { cloth: 'atlas', quiz: QUIZ })).error, 'locked');
+});
+
+test('replaying and editing a started quiz work only in test mode', async (t) => {
+  for (const testMode of [false, true]) {
+    const { call, host, play } = await setup(t, { testMode });
+    const code = await host(1);
+    await play(2, code, 4);
+    const again = await call(2, 'play', { code, again: true });
+    assert.equal(again.done, !testMode);
+    assert.equal((await call(2, 'open', { code })).table.canReplay, testMode || undefined);
+    if (testMode) assert.equal((await play(2, code, 9)).score, 9);
+    const [guest] = (await call(1, 'open')).table.guests;
+    await call(1, 'remove', { guest: guest.id });
+    assert.equal(!!(await call(2, 'open', { code })).table.play, !testMode);
+    assert.equal((await call(2, 'play', { code })).error, testMode ? undefined : 'closed');
+    assert.equal((await call(1, 'open')).table.locked, !testMode);
+    assert.equal((await call(1, 'host', { cloth: 'anor', quiz: QUIZ })).status, testMode ? 200 : 409);
+  }
+});
+
+test('quiz input is checked and custom text is trimmed', () => {
+  const withFirst = (item) => [item, ...QUIZ.slice(1)];
+  for (const bad of [null, [], QUIZ.slice(1), withFirst(null), withFirst({ a: 'osh', b: 'manti' }),
+    withFirst({ a: '<b>', b: 'osh', pick: 0 }), withFirst({ custom: true, a: ' ', b: 'x', pick: 0 })]) {
+    assert.throws(() => cleanQuiz(bad), /bad_input/);
+  }
+  const [own] = cleanQuiz(withFirst({ custom: true, q: ' Kim? ', a: 'x'.repeat(99), b: ' b ', pick: 1, extra: 1 }));
+  assert.deepEqual(own, { custom: true, q: 'Kim?', a: 'x'.repeat(28), b: 'b', pick: 1 });
+});
+
+test('dish and note come after the quiz; notes are private to host and author', async (t) => {
+  const { call, host, play } = await setup(t);
+  const code = await host(1);
+  assert.equal((await call(2, 'sit', { code, dish: 'osh' })).status, 403);
+  await play(2, code, 5);
+  assert.equal((await call(2, 'sit', { code, dish: 'pizza' })).error, 'bad_input');
+  assert.equal((await call(2, 'sit', { code, dish: 'osh', note: ' secret ' })).table.guests[0].note, 'secret');
+  const other = (await call(3, 'open', { code })).table.guests[0];
+  assert.equal(other.hasNote, true);
+  assert.equal('note' in other, false);
+  assert.equal((await call(1, 'open')).table.guests[0].note, 'secret');
+});
+
+test('removed guests lose their seat for good; only the host can remove', async (t) => {
+  const { call, host, play } = await setup(t);
+  const code = await host(1);
+  await play(2, code, 8);
+  const guest = (await play(3, code, 6)).table.guests[0].id;
+  assert.equal((await call(3, 'remove', { guest })).status, 404);
+  const { table } = await call(1, 'remove', { guest });
+  assert.deepEqual(table.guests.map((g) => [g.name, g.seat]), [['U3', 1]]);
+  assert.equal((await call(2, 'play', { code })).error, 'closed');
+  assert.equal((await call(1, 'play', { code })).error, 'own_table');
+});
+
+test('sharing: own invite, or a brag once finished', async (t) => {
+  const { call, host, play, sent } = await setup(t);
+  const code = await host(1);
+  await call(1, 'share', { code });
+  assert.ok(sent.at(-1).result.input_message_content.message_text.endsWith(`https://t.me/b?startapp=${code}`));
+  assert.equal((await call(2, 'share', { code })).error, 'bad_input');
+  await play(2, code, 8);
+  await call(2, 'share', { code });
+  assert.match(sent.at(-1).result.input_message_content.message_text, /8\/10/);
+});
+
+test('sharing a picture: public address, two buttons, text if anything fails', async (t) => {
+  const { base, call, host, play, sent } = await setup(t, { publicUrl: 'https://api.test' });
+  const code = await host(1);
+  assert.equal((await call(2, 'card', { code })).error, 'bad_input'); // has not played
+  await play(2, code, 8);
+  const { url } = await call(2, 'card', { code });
+  assert.match(url, /^https:\/\/api\.test\/card\/[a-f0-9]{40}\.jpg$/);
+  const picture = await fetch(url.replace('https://api.test', base));
+  assert.equal(picture.headers.get('content-type'), 'image/jpeg');
+  assert.ok((await picture.arrayBuffer()).byteLength > 10_000);
+  assert.equal((await fetch(`${base}/card/${'0'.repeat(40)}.jpg`)).status, 404);
+
+  await call(2, 'share', { code });
+  const { result } = sent.at(-1);
+  assert.equal(result.type, 'photo');
+  assert.equal(result.photo_url, url);
+  assert.match(result.caption, /8\/10/);
+  assert.deepEqual(result.reply_markup.inline_keyboard.flat().map((b) => b.url),
+    [`https://t.me/b?startapp=${code}`, `https://t.me/b?startapp=new_${code}`]);
+
+  const refusing = await setup(t, { publicUrl: 'https://api.test', refusePhotos: true });
+  const own = await refusing.host(1);
+  assert.equal((await refusing.call(1, 'share', { code: own })).id, 'prep');
+  assert.equal(refusing.sent.at(-1).result.type, 'article');
+});
+
+test('"lay my own table" opens no table but credits the host', async (t) => {
+  const { db, call, host } = await setup(t);
+  const code = await host(1);
+  const opened = await call(2, 'open', { code: `new_${code}` });
+  assert.equal(opened.table, null);
+  assert.equal(opened.missing, false);
+  assert.equal(Number((await db.query('select invited_by from users where id = 2')).rows[0].invited_by), 1);
+  assert.equal((await call(1, 'open', { code: `new_${code}` })).table.own, true);
+});
+
+test('busy hosts are not flooded', async (t) => {
+  const { call, host, play, sent } = await setup(t);
+  const code = await host(1);
+  for (let id = 2; id <= 12; id++) await play(id, code, 5);
+  assert.equal(sent.filter((m) => m.chat_id === 1).length, 6); // guests 1-5 and 10
+});
+
+test('webhook needs the secret; /start replies; /stats is admin only', async (t) => {
+  const { base, sent } = await setup(t);
+  const post = (id, text, secret) => fetch(`${base}/telegram`, { method: 'POST',
+    headers: { 'x-telegram-bot-api-secret-token': secret },
+    body: JSON.stringify({ message: { from: { id, first_name: 'A' }, chat: { id, type: 'private' }, text } }) });
+  assert.equal((await post(2, '/start', 'nope')).status, 403);
+  assert.equal(sent.length, 0);
+  await post(2, '/start', webhookSecret(TOKEN));
+  assert.equal(sent[0].reply_markup.inline_keyboard[0][0].web_app.url, 'https://web.test/');
+  await post(2, '/stats', webhookSecret(TOKEN));
+  assert.ok(!sent[1].text.startsWith('Foydalanuvchilar'));
+  await post(1, '/stats', webhookSecret(TOKEN));
+  assert.match(sent[2].text, /^Foydalanuvchilar: 2/);
+});

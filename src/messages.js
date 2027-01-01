@@ -1,0 +1,17 @@
+// Everything the bot and the shared picture say. The mini app's own text lives in frontend/i18n.js.
+export const t = {
+  start: 'Do‘stlaringiz sizni qanchalik biladi? 10 ta savolli quiz tuzing, havolani ulashing. Eng yaxshi bilgan do‘stingiz dasturxoningiz to‘riga o‘tiradi!',
+  open: 'Boshlash', see: 'Ko‘rish',
+  played: (n, s, total) => `${n} quizingizni yechdi: ${s}/10. Dasturxonda ${total} mehmon`,
+  beaten: (n, host) => `${n} sizdan o‘zib ketdi va to‘rga o‘tirdi! Dasturxon egasi: ${host}`,
+  invite: (n) => `${n} dasturxonga chaqiryapti! 🍽️ Savollarimga javob ber: meni eng yaxshi bilsang, to‘r seniki!`,
+  brag: (s, host) => `Natijam: ${s}/10. Quiz egasi: ${host}. Mendan o‘za olasizmi?`,
+  title: 'Quizga taklif',
+  sitDown: '🍽️ Dasturxonga o‘tirish', layOwn: '✨ O‘z dasturxonimni yozish',
+  card: {
+    whose: (n) => (n ? `${n} dasturxoni` : 'Dasturxon'), ask: 'Meni qanchalik bilasiz?', tor: 'To‘r',
+    dare: (n) => (n ? `${n} natijasidan o‘za olasizmi?` : 'Mendan o‘za olasizmi?'), free: 'To‘r sizni kutyapti!',
+  },
+  stats: (s) => `Foydalanuvchilar: ${s.users}\nDasturxonlar: ${s.hosts} (24 soatda +${s.hosts_today})\n` +
+    `Tugatilgan quizlar: ${s.finished}, boshlangani: ${s.started}\nO‘sish koeffitsiyenti: ${s.k ?? 'bir necha kunlik ma’lumot kerak'}`,
+};

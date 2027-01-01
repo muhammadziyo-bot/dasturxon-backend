@@ -1,0 +1,16 @@
+# Render reads this file: New -> Blueprint -> choose this repository.
+services:
+  - type: web
+    name: dasturxon-api
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - { key: NODE_VERSION, value: "24" }
+      - { key: BOT_TOKEN, sync: false }    # from @BotFather
+      - { key: DATABASE_URL, sync: false } # Supabase -> Connect -> Session pooler
+      - { key: WEB_URL, sync: false }      # your Vercel address
+      - { key: ADMIN_ID, sync: false }     # your Telegram user id, for /stats
