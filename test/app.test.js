@@ -216,6 +216,18 @@ test('"lay my own table" opens no table but credits the host', async (t) => {
   assert.equal((await call(1, 'open', { code: `new_${code}` })).table.own, true);
 });
 
+test('the bell button starts the bot, which then may write and leads back to the table', async (t) => {
+  const { base, call, host, sent } = await setup(t);
+  const code = await host(1);
+  const quiet = { allows_write_to_pm: undefined };
+  assert.equal((await call(2, 'open', { code }, quiet)).me.canWrite, false);
+  await fetch(`${base}/telegram`, { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': webhookSecret(TOKEN) },
+    body: JSON.stringify({ message: { from: { id: 2, first_name: 'U2' }, chat: { id: 2, type: 'private' }, text: `/start xabar_${code}` } }) });
+  assert.match(sent.at(-1).text, /🔔/);
+  assert.equal(sent.at(-1).reply_markup.inline_keyboard[0][0].url, `https://t.me/b?startapp=${code}`);
+  assert.equal((await call(2, 'open', { code }, quiet)).me.canWrite, true);
+});
+
 test('busy hosts are not flooded', async (t) => {
   const { call, host, play, sent } = await setup(t);
   const code = await host(1);

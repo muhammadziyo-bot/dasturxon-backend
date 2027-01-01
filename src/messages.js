@@ -2,6 +2,7 @@
 export const t = {
   start: 'Do‘stlaringiz sizni qanchalik biladi? 10 ta savolli quiz tuzing, havolani ulashing. Eng yaxshi bilgan do‘stingiz dasturxoningiz to‘riga o‘tiradi!',
   open: 'Boshlash', see: 'Ko‘rish',
+  bellOn: '🔔 Tayyor! Dasturxondagi yangiliklarni shu yerga yozib turamiz.', back: 'Dasturxonga qaytish',
   played: (n, s, total) => `${n} quizingizni yechdi: ${s}/10. Dasturxonda ${total} mehmon`,
   beaten: (n, host) => `${n} sizdan o‘zib ketdi va to‘rga o‘tirdi! Dasturxon egasi: ${host}`,
   invite: (n) => `${n} dasturxonga chaqiryapti! 🍽️ Savollarimga javob ber: meni eng yaxshi bilsang, to‘r seniki!`,

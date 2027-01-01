@@ -213,11 +213,6 @@ export function createApp({ store, tg, config, log = console }) {
       // The visible link makes Telegram add its own card with the bot's picture and a Launch button.
       return prepare({ type: 'article', input_message_content: { message_text: `${text}\n${link(host.code)}` } });
     },
-    // The client calls this after Telegram's own permission popup was accepted.
-    async writable(me) {
-      await store.setCanWrite(me.id, true);
-      return {};
-    },
   };
 
   async function onUpdate(update) {
@@ -226,6 +221,15 @@ export function createApp({ store, tg, config, log = console }) {
     await store.upsertUser({ id: m.from.id, name: fullName(m.from), canWrite: true });
     if (m.text === '/stats' && adminId && m.from.id === adminId) {
       await tg('sendMessage', { chat_id: m.chat.id, text: t.stats(await store.stats()) });
+      return;
+    }
+    // The app's 🔔 button leads here, and the reply leads back to the same table.
+    const table = /^\/start xabar_([a-z0-9]{9})$/.exec(m.text ?? '')?.[1];
+    if (table) {
+      await tg('sendMessage', {
+        chat_id: m.chat.id, text: t.bellOn,
+        reply_markup: { inline_keyboard: [[{ text: t.back, url: link(table) }]] },
+      });
       return;
     }
     await tg('sendMessage', {

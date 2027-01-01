@@ -59,7 +59,7 @@ const shim = `
     ready: noop, expand: noop, setHeaderColor: noop, setBackgroundColor: noop, setBottomBarColor: noop,
     isVersionAtLeast: () => false, BackButton: { show: noop, hide: noop, onClick: noop },
     HapticFeedback: { impactOccurred: noop, notificationOccurred: noop, selectionChanged: noop },
-    openTelegramLink: shareWindow, requestWriteAccess: (cb) => cb(true),
+    openTelegramLink: (link) => (link.includes('/share/') ? shareWindow(link) : alert('Telegram: ' + link)),
     showConfirm: (m, cb) => cb(confirm(m)),
   } };`;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
