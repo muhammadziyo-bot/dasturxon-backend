@@ -21,6 +21,6 @@ export const t = {
     whose: (n) => (n ? `${n} dasturxoni` : 'Dasturxon'), ask: 'Meni qanchalik bilasiz?', tor: 'To‘r',
     dare: (n) => (n ? `${n} natijasidan o‘za olasizmi?` : 'Mendan o‘za olasizmi?'), free: 'To‘r sizni kutyapti!', link: 'Havola shu yerda',
   },
-  stats: (s) => `Foydalanuvchilar: ${s.users}\nDasturxonlar: ${s.hosts} (24 soatda +${s.hosts_today})\n` +
+  stats: (s) => `Foydalanuvchilar: ${s.users}\nBot yoza oladiganlar: ${s.reachable}\nDasturxonlar: ${s.hosts} (24 soatda +${s.hosts_today})\n` +
     `Tugatilgan quizlar: ${s.finished}, boshlangani: ${s.started}\nO‘sish koeffitsiyenti: ${s.k ?? 'bir necha kunlik ma’lumot kerak'}`,
 };

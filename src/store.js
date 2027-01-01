@@ -109,6 +109,7 @@ export function createStore(db) {
     async stats() {
       return one(`select
         (select count(*) from users)::int as users,
+        (select count(*) from users where can_write)::int as reachable,
         (select count(*) from users where hosted_at is not null)::int as hosts,
         (select count(*) from guests)::int as started,
         (select count(*) from guests where finished_at is not null)::int as finished,

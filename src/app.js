@@ -177,6 +177,11 @@ export function createApp({ store, tg, config, log = console }) {
       if (!await store.sit(host.id, me.id, dish, note.trim().slice(0, 140))) throw new Refuse('closed', 403);
       return { table: await view(host, me) };
     },
+    /** The app calls this after the person allowed messages in Telegram's own window. */
+    async writable(me) {
+      await store.setCanWrite(me.id, true);
+      return {};
+    },
     async remove(me, { guest: guestCode }) {
       const guest = typeof guestCode === 'string' ? await store.guestByCode(me.id, guestCode) : null;
       if (!guest) throw new Refuse('no_guest', 404);

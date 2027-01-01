@@ -238,6 +238,15 @@ test('the bell button starts the bot, which then may write and leads back to the
   assert.equal((await call(2, 'open', { code }, quiet)).me.canWrite, true);
 });
 
+test('allowing messages in the app is enough for the bot to write', async (t) => {
+  const { call } = await setup(t);
+  const quiet = { allows_write_to_pm: undefined };
+  assert.equal((await call(2, 'open', {}, quiet)).me.canWrite, false);
+  assert.equal((await call(2, 'writable', {}, quiet)).status, 200);
+  assert.equal((await call(2, 'open', {}, quiet)).me.canWrite, true);
+  assert.equal((await call(3, 'open', {}, quiet)).me.canWrite, false);
+});
+
 test('a host replies to a note through the bot', async (t) => {
   const { base, call, host, play, sent, blocked } = await setup(t);
   const code = await host(1);
@@ -312,5 +321,5 @@ test('webhook needs the secret; /start replies; /stats is admin only', async (t)
   await post(2, '/stats', webhookSecret(TOKEN));
   assert.ok(!sent[1].text.startsWith('Foydalanuvchilar'));
   await post(1, '/stats', webhookSecret(TOKEN));
-  assert.match(sent[2].text, /^Foydalanuvchilar: 2/);
+  assert.match(sent[2].text, /^Foydalanuvchilar: 2\nBot yoza oladiganlar: 2\n/);
 });

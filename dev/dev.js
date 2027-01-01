@@ -58,7 +58,7 @@ const shim = `
   window.Telegram = { WebApp: {
     initData: q.get('init'), initDataUnsafe: { start_param: q.get('code') || undefined, user: {} },
     ready: noop, expand: noop, setHeaderColor: noop, setBackgroundColor: noop, setBottomBarColor: noop,
-    isVersionAtLeast: () => false, BackButton: { show: noop, hide: noop, onClick: noop },
+    isVersionAtLeast: (v) => v === '6.9', requestWriteAccess: (cb) => cb(confirm('Telegram: botga xabar yuborishga ruxsat berasizmi?')), BackButton: { show: noop, hide: noop, onClick: noop },
     HapticFeedback: { impactOccurred: noop, notificationOccurred: noop, selectionChanged: noop },
     openLink: (link) => open(link), openTelegramLink: (link) => (link.includes('/share/') ? shareWindow(link) : alert('Telegram: ' + link)),
     showConfirm: (m, cb) => cb(confirm(m)),
