@@ -1,7 +1,7 @@
 // Draws the picture people share: a table with its dishes, in the host's cloth.
 import { fileURLToPath } from 'node:url';
 import { createCanvas, GlobalFonts, loadImage } from '@napi-rs/canvas';
-import { dish, teapot } from './art.js';
+import { dish, emptyPlate, teapot } from './art.js';
 import { t as texts } from './messages.js';
 
 const font = (file, name) => GlobalFonts.registerFromPath(fileURLToPath(new URL(`../fonts/${file}`, import.meta.url)), name);
@@ -93,19 +93,20 @@ function tablecloth(ctx, [cloth, edge, edge2, edge3]) {
   ctx.restore();
 }
 
-function place(ctx, image, x, y, size, mine) {
-  if (!image) {
-    ctx.save();
-    ctx.setLineDash([12, 10]); ctx.lineWidth = 4; ctx.strokeStyle = '#bda58f';
-    ctx.beginPath(); ctx.arc(x, y, size / 2 - 6, 0, 7); ctx.stroke();
-    ctx.restore();
-    return;
-  }
-  if (mine) { ctx.fillStyle = GOLD; ctx.beginPath(); ctx.arc(x, y, size / 2 + 9, 0, 7); ctx.fill(); }
+/** A free seat (no guest) is a plate with a question mark: who will sit here? */
+async function place(ctx, guest, x, y, size) {
+  const id = guest?.dish ?? 'non';
+  const image = await (guest ? picture(id, dish(id)) : picture('empty', emptyPlate));
+  if (guest?.mine) { ctx.fillStyle = GOLD; ctx.beginPath(); ctx.arc(x, y, size / 2 + 9, 0, 7); ctx.fill(); }
   ctx.save();
   ctx.shadowColor = '#0005'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 8;
   ctx.drawImage(image, x - size / 2, y - size / 2, size, size);
   ctx.restore();
+  if (!guest) {
+    ctx.font = `${size * 0.46}px Yeseva`;
+    ctx.fillStyle = '#a3162f';
+    ctx.fillText('?', x, y);
+  }
 }
 
 /** `score` is missing when the host shares their own table. Returns a JPEG. */
@@ -131,9 +132,8 @@ export async function drawCard({ bot, host, sharer, cloth, score, time, guests, 
 
   tablecloth(ctx, CLOTH[cloth] ?? CLOTH.atlas);
   const plates = choosePlates(guests);
-  const drawn = await Promise.all(plates.map((g) => picture(g.dish ?? 'non', dish(g.dish ?? 'non'))));
-  place(ctx, drawn[0], TOR.x, TOR.y, TOR.size, plates[0]?.mine);
-  PLACES.forEach(([x, y], i) => place(ctx, drawn[i + 1], x, y, 176, plates[i + 1]?.mine));
+  await place(ctx, plates[0], TOR.x, TOR.y, TOR.size);
+  for (const [i, [x, y]] of PLACES.entries()) await place(ctx, plates[i + 1], x, y, 176);
   ctx.drawImage(await picture('teapot', teapot), 480, 1088, 120, 120);
 
   // The label sits on the table's edge, above the seat of honour.
