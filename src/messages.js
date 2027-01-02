@@ -12,7 +12,10 @@ export const t = {
     tooMany: 'Bu mehmonga bugun yetarlicha javob yozdingiz. Ertaga davom ettiring.', failed: 'Javob yuborilmadi. Birozdan keyin qayta urinib ko‘ring.',
   },
   announce: {
-    ranking: '🏆 Reytingni ko‘rish', table: '🍽️ Mening dasturxonim', confirm: (n) => `☝️ Xabar shunday ko‘rinadi. ${n} kishiga yuboriladi.\n\nYuborish: /yubor\nBekor qilish: /bekor`,
+    ranking: '🏆 Reytingni ko‘rish', table: '🍽️ Mening dasturxonim', make: '🍽️ Dasturxon tuzish', confirm: (n) => `☝️ Xabar shunday ko‘rinadi. ${n} kishiga yuboriladi.\n\nYuborish: /yubor\nBekor qilish: /bekor`,
+    confirmChannel: (channel) => `☝️ Post shunday ko‘rinadi. ${channel} kanaliga chiqadi.\n\nYuborish: /yubor\nBekor qilish: /bekor`,
+    howChannel: 'Matnni buyruqdan keyin yozing:\n/kanal Dasturxonda nima gap?', noChannel: 'Kanal hali ulanmagan. Render’da CHANNEL o‘zgaruvchisiga kanal nomini yozing, masalan: @kanal_nomi',
+    posted: '✅ Post kanalga chiqdi.', notPosted: (why) => `Post chiqmadi. Bot kanalda admin ekanini va post yoza olishini tekshiring.\n\n${why}`,
     how: 'Matnni buyruqdan keyin yozing:\n/elon Salom, do‘stlar!', none: 'Yuboriladigan xabar yo‘q. Avval /elon buyrug‘i bilan matn yozing.',
     cancelled: 'Bekor qilindi.', started: 'Yuborilyapti…', done: (sent, lost) => `✅ Yuborildi: ${sent}\nYetib bormadi: ${lost}`,
   },

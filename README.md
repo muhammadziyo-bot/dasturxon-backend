@@ -73,6 +73,9 @@ its host agrees, in the `ranked` column. After updating from an older version, r
 From the `ADMIN_ID` account, send the bot `/elon` followed by a text. It shows you the message and how many
 people would get it. `/yubor` sends it to everyone the bot can message; `/bekor` drops it.
 
+`/kanal` does the same for a post in the news channel. Set `CHANNEL` to its name, like `@name`, and make the
+bot an admin there who can post. Bold text, links and other formatting are kept.
+
 ## Is it growing?
 
 Send `/stats` to the bot from the `ADMIN_ID` account. **Growth factor** is how many new tables each

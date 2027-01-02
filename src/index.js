@@ -27,7 +27,7 @@ const tg = createTelegram(botToken);
 const { username } = await tg('getMe');
 const app = createApp({
   store: createStore(pool), tg,
-  config: { botToken, botUsername: username, webUrl, adminId: Number(process.env.ADMIN_ID) || null, publicUrl, testMode },
+  config: { botToken, botUsername: username, webUrl, adminId: Number(process.env.ADMIN_ID) || null, channel: process.env.CHANNEL, publicUrl, testMode },
 });
 const port = Number(process.env.PORT) || 3000;
 app.listen(port, () => console.log(`@${username} listening on ${port}`));

@@ -55,7 +55,7 @@ async function readJson(req) {
 
 export function createApp({ store, tg, config, log = console }) {
   // testMode lifts the fair-play limits: replays, editing a started quiz, and the rate limit.
-  const { botToken, botUsername, webUrl, adminId, publicUrl, testMode = false } = config;
+  const { botToken, botUsername, webUrl, adminId, channel, publicUrl, testMode = false } = config;
   const webOrigin = new URL(webUrl).origin;
   const link = (code) => `https://t.me/${botUsername}?startapp=${code}`;
 
@@ -307,20 +307,36 @@ export function createApp({ store, tg, config, log = console }) {
     return answering.get(m.from.id) ?? null;
   }
 
-  // Announcements: /elon with a text shows it to the admin alone, and only /yubor sends it to everyone.
-  let draft = null;
+  // The admin's messages: /elon goes to everyone, /kanal to the channel. Each is first shown to the admin
+  // alone, and only /yubor sends it.
+  let draft = null; // { text, entities, toChannel }
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-  const announcement = (id, text) => tell(id, text, { inline_keyboard: [
-    [{ text: t.announce.ranking, url: link('reyting'), style: 'success' }],
-    [{ text: t.announce.table, web_app: { url: webUrl }, style: 'primary' }], // or the welcome screen, without a table
-  ] });
+  const announcement = (chatId, { text, entities, toChannel }) => tg('sendMessage', {
+    chat_id: chatId, text, entities, link_preview_options: { is_disabled: true },
+    reply_markup: { inline_keyboard: [
+      [{ text: t.announce.ranking, url: link('reyting'), style: 'success' }],
+      [toChannel // channels cannot have buttons that open the app by themselves, only links to it
+        ? { text: t.announce.make, url: `https://t.me/${botUsername}?startapp`, style: 'primary' }
+        : { text: t.announce.table, web_app: { url: webUrl }, style: 'primary' }],
+    ] },
+  });
 
-  async function announce(text) {
+  /** The text after a command, with its bold, links and so on. Null if there is none. */
+  function afterCommand(m, command) {
+    const rest = m.text.slice(command.length);
+    const from = m.text.length - rest.trimStart().length;
+    const text = rest.trim();
+    const entities = (m.entities ?? []).filter((e) => e.offset >= from && e.offset < from + text.length)
+      .map((e) => ({ ...e, offset: e.offset - from, length: Math.min(e.length, from + text.length - e.offset) }));
+    return text ? { text, entities } : null;
+  }
+
+  async function announce(message) {
     let sent = 0;
     const ids = await store.reachableIds();
     for (const id of ids) {
       for (let attempt = 0; attempt < 3; attempt++) {
-        try { await announcement(id, text); sent++; break; } catch (e) {
+        try { await announcement(id, message); sent++; break; } catch (e) {
           if (e.code === 403) await store.setCanWrite(id, false);
           if (e.code !== 429) break; // trying again could deliver it twice
           await pause((e.retryAfter ?? 5) * 1000);
@@ -331,20 +347,29 @@ export function createApp({ store, tg, config, log = console }) {
     await tell(adminId, t.announce.done(sent, ids.length - sent));
   }
 
-  /** Returns true if the message was one of the admin's announcement commands. */
-  async function onAdmin(text) {
-    const [command] = text.split(/\s/, 1);
-    if (command === '/elon') {
-      draft = text.slice(command.length).trim() || null;
-      if (!draft) return tell(adminId, t.announce.how);
-      await announcement(adminId, draft);
-      return tell(adminId, t.announce.confirm((await store.reachableIds()).length));
+  /** Returns true if the message was one of the admin's own commands. */
+  async function onAdmin(m) {
+    const [command] = (m.text ?? '').split(/\s/, 1);
+    if (command === '/elon' || command === '/kanal') {
+      const toChannel = command === '/kanal';
+      draft = null;
+      if (toChannel && !channel) return tell(adminId, t.announce.noChannel);
+      const message = afterCommand(m, command);
+      if (!message) return tell(adminId, toChannel ? t.announce.howChannel : t.announce.how);
+      const ready = { ...message, toChannel };
+      await announcement(adminId, ready);
+      draft = ready; // only once the admin has seen it
+      return tell(adminId, toChannel ? t.announce.confirmChannel(channel) : t.announce.confirm((await store.reachableIds()).length));
     }
     if (command === '/bekor') { draft = null; return tell(adminId, t.announce.cancelled); }
     if (command === '/yubor') {
       const ready = draft;
       draft = null; // first, so the same text can never go out twice
       if (!ready) return tell(adminId, t.announce.none);
+      if (ready.toChannel) {
+        try { await announcement(channel, ready); } catch (e) { return tell(adminId, t.announce.notPosted(e.message)); }
+        return tell(adminId, t.announce.posted);
+      }
       await tell(adminId, t.announce.started);
       announce(ready).catch((e) => log.error('announcement failed:', e.message)); // not awaited: Telegram would resend the command
       return true;
@@ -356,7 +381,7 @@ export function createApp({ store, tg, config, log = console }) {
     const m = update.message;
     if (!m?.from || m.chat?.type !== 'private') return;
     const me = await store.upsertUser({ id: m.from.id, name: fullName(m.from), canWrite: true });
-    if (adminId && me.id === adminId && await onAdmin(m.text ?? '')) return;
+    if (adminId && me.id === adminId && await onAdmin(m)) return;
     const noteBy = /^\/start javob_([a-z0-9]{9})$/.exec(m.text ?? '')?.[1];
     if (noteBy) { await askForReply(me, noteBy); return; }
     const guestCode = answeredGuest(m);

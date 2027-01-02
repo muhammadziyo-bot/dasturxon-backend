@@ -382,6 +382,39 @@ test('stats count who came back, once a day each', async (t) => {
   assert.deepEqual([s.today, s.returned, s.joined_yesterday, s.back_next_day], [4, 2, 2, 1]);
 });
 
+test('channel posts: only the admin, seen first, with formatting kept', async (t) => {
+  const run = async (options) => {
+    const { base, sent, blocked } = await setup(t, options);
+    const from = async (id, text, entities) => {
+      const before = sent.length;
+      await fetch(`${base}/telegram`, { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': webhookSecret(TOKEN) },
+        body: JSON.stringify({ message: { from: { id, first_name: `U${id}` }, chat: { id, type: 'private' }, text, entities } }) });
+      return sent.slice(before);
+    };
+    return { from, sent, blocked };
+  };
+  const { from, sent, blocked } = await run({ channel: '@gap' });
+  await from(2, '/kanal Salom');
+  await from(2, '/yubor');
+  assert.ok(sent.every((m) => m.chat_id === 2 && m.text !== 'Salom'));
+
+  const text = '/kanal\n👀 Nima gap?\n\nYangilik ';
+  const preview = await from(1, text, [{ type: 'bot_command', offset: 0, length: 6 }, { type: 'bold', offset: 7, length: 12 }, { type: 'italic', offset: text.indexOf('Yangilik'), length: 9 }]);
+  assert.deepEqual(preview.map((m) => m.chat_id), [1, 1]);
+  const [post] = await from(1, '/yubor');
+  assert.equal(post.chat_id, '@gap');
+  assert.equal(post.text, '👀 Nima gap?\n\nYangilik');
+  assert.deepEqual(post.entities.map((e) => [e.type, post.text.slice(e.offset, e.offset + e.length)]), [['bold', '👀 Nima gap?'], ['italic', 'Yangilik']]);
+  assert.ok(post.reply_markup.inline_keyboard.flat().every((b) => b.url?.startsWith('https://t.me/b?startapp')));
+  assert.match((await from(1, '/yubor'))[0].text, /xabar yo‘q/);
+
+  blocked.add('@gap'); // not an admin there
+  await from(1, '/kanal Yana');
+  assert.match((await from(1, '/yubor')).at(-1).text, /Post chiqmadi/);
+
+  assert.match((await (await run({})).from(1, '/kanal Salom'))[0].text, /CHANNEL/);
+});
+
 test('busy hosts are not flooded', async (t) => {
   const { call, host, play, sent } = await setup(t);
   const code = await host(1);
