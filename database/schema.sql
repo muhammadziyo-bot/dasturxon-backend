@@ -29,6 +29,9 @@ create table if not exists guests (
 );
 create index if not exists guests_guest on guests (guest_id);
 
+-- Whether a host lets everyone find their table in the rankings. Null until they are asked.
+alter table users add column if not exists ranked boolean;
+
 -- Supabase exposes public tables through its own web API. RLS with no policies
 -- shuts that door; our server connects directly as the owner and is unaffected.
 alter table users enable row level security;

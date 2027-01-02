@@ -106,6 +106,22 @@ export function createStore(db) {
     removeGuest: (hostId, guestId) =>
       all('update guests set removed = true where host_id = $1 and guest_id = $2', [hostId, guestId]),
 
+    setRanked: (id, value) => all('update users set ranked = $2 where id = $1 and hosted_at is not null', [id, value]),
+    /** Guests and average score of every table in the rankings, and of `id`'s own, ranked or not. */
+    async tables(id = null) {
+      const rows = await all(
+        `select u.id, u.code, u.name, u.photo_url, g.guests, g.average, g.pace, g.reached
+         from users u join (
+           select host_id, count(*)::int as guests, avg(score)::float as average, max(finished_at) as reached,
+             -- The middle time, so one guest who left and came back does not spoil it.
+             percentile_cont(0.5) within group (order by extract(epoch from finished_at - started_at)::float)::int as pace
+           from guests where finished_at is not null and not removed group by host_id) g on g.host_id = u.id
+         where u.hosted_at is not null and case when $1::bigint is null then u.ranked else u.id = $1 end`, [id]);
+      return rows.map((r) => ({
+        id: Number(r.id), code: r.code, name: r.name, photo: r.photo_url, guests: r.guests, average: r.average, pace: r.pace, reached: +new Date(r.reached),
+      }));
+    },
+
     async stats() {
       return one(`select
         (select count(*) from users)::int as users,

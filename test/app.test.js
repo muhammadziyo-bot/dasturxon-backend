@@ -302,6 +302,41 @@ test('a host replies to a note through the bot', async (t) => {
   assert.match(after.at(-1).text, /U4 hali botni boshlamagan/);
 });
 
+test('rankings list only hosts who agreed, and everyone may play there', async (t) => {
+  const { db, call, host, play } = await setup(t);
+  const [one, two] = [await host(1), await host(2)];
+  for (let id = 10; id < 15; id++) await play(id, one, 6);
+  for (let id = 10; id < 16; id++) await play(id, two, 9);
+
+  const before = await call(1, 'ranking');
+  assert.deepEqual(before.big.list, []);
+  assert.equal(before.big.place, 1);
+  assert.equal(before.own.joined, false);
+  assert.equal((await call(1, 'open')).table.ranked, null);
+  assert.equal((await call(50, 'rank', { join: true })).error, 'bad_input'); // has no table
+  assert.equal((await call(1, 'rank', { join: 'yes' })).error, 'bad_input');
+
+  assert.equal((await call(1, 'rank', { join: true })).big.list[0].mine, true);
+  const mine = await call(1, 'ranking');
+  assert.deepEqual(mine.big.list.map((x) => x.name), ['U1']); // U2 has more guests, but did not agree
+  const both = await call(2, 'rank', { join: true });
+  assert.deepEqual(both.big.list.map((x) => [x.name, x.guests, x.average]), [['U2', 6, 9], ['U1', 5, 6]]);
+  const second = await call(1, 'ranking');
+  assert.deepEqual([second.big.place, second.big.gap, second.close.place], [2, 2, 2]);
+
+  // The middle time counts, so one very slow guest changes nothing.
+  await db.exec(`update guests set started_at = finished_at - (case guest_id when 10 then 9000 else 40 end) * interval '1 second' where host_id = 1`);
+  assert.equal((await call(1, 'rank', { join: true })).big.list[1].pace, 40);
+
+  const stranger = await call(60, 'ranking');
+  assert.equal(stranger.own, null);
+  assert.ok(!JSON.stringify(stranger).includes('pick'));
+  assert.equal((await play(60, stranger.big.list[0].code, 3)).done, true);
+
+  assert.deepEqual((await call(2, 'rank', { join: false })).big.list.map((x) => x.name), ['U1']);
+  assert.equal((await call(2, 'open')).table.ranked, false);
+});
+
 test('busy hosts are not flooded', async (t) => {
   const { call, host, play, sent } = await setup(t);
   const code = await host(1);

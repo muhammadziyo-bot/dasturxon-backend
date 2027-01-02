@@ -4,6 +4,7 @@ import { verifyInitData } from './auth.js';
 import { CLOTHS, DISHES, QUIZ_LENGTH } from './store.js';
 import { t } from './messages.js';
 import { drawCard } from './card.js';
+import { MIN_GUESTS, rank } from './ranking.js';
 
 class Refuse extends Error {
   constructor(code, status = 400) { super(code); this.status = status; }
@@ -12,6 +13,7 @@ class Refuse extends Error {
 const MAX_BODY = 64 * 1024;
 const CARDS_KEPT = 200;
 const REPLIES_A_DAY = 5; // from one host to one guest
+const RANKING_MS = 30_000; // how long the rankings are reused, so they stay cheap
 const RATE = { max: 90, windowMs: 60_000 };
 
 /**
@@ -104,7 +106,7 @@ export function createApp({ store, tg, config, log = console }) {
     return {
       code: host.code, name: host.name, photo: host.photo_url, cloth: host.cloth, own, ...seats,
       play: play && !(testMode && play.removed) && { step: play.step, score: play.score, done: !!play.finished_at, closed: play.removed },
-      ...(own && { locked, quiz: host.quiz }),
+      ...(own && { locked, quiz: host.quiz, ranked: host.ranked ?? null }),
       ...(testMode && { canReplay: true }),
     };
   }
@@ -114,6 +116,16 @@ export function createApp({ store, tg, config, log = console }) {
     if (!host) throw new Refuse('no_table', 404);
     return host;
   }
+
+  let ranked = { at: 0, tables: null };
+  const rankedTables = () => {
+    if (Date.now() - ranked.at > RANKING_MS) {
+      const tables = store.tables();
+      ranked = { at: Date.now(), tables };
+      tables.catch(() => { ranked = { at: 0, tables: null }; });
+    }
+    return ranked.tables;
+  };
 
   /** Only the host, or someone who finished the quiz and was not removed, may share a table. */
   async function sharing(me, code) {
@@ -176,6 +188,20 @@ export function createApp({ store, tg, config, log = console }) {
       const host = await hostFor(code);
       if (!await store.sit(host.id, me.id, dish, note.trim().slice(0, 140))) throw new Refuse('closed', 403);
       return { table: await view(host, me) };
+    },
+    async ranking(me) {
+      const [tables, [own]] = await Promise.all([rankedTables(), me.hosted_at ? store.tables(me.id) : []]);
+      return {
+        ...rank(tables, own, me.id),
+        own: me.hosted_at ? { joined: me.ranked === true, guests: own?.guests ?? 0, average: own?.average ?? null, need: Math.max(0, MIN_GUESTS - (own?.guests ?? 0)) } : null,
+      };
+    },
+    /** A host lets everyone find their table, or hides it again. */
+    async rank(me, { join }) {
+      if (typeof join !== 'boolean' || !me.hosted_at) throw new Refuse('bad_input');
+      await store.setRanked(me.id, join);
+      ranked = { at: 0, tables: null };
+      return this.ranking({ ...me, ranked: join });
     },
     /** The app calls this after the person allowed messages in Telegram's own window. */
     async writable(me) {

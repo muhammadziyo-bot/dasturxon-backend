@@ -36,6 +36,15 @@ for (const [id, score] of [[3, 7], [4, 9], [5, 8], [6, 5], [7, 6], [8, 3]]) {
   await store.sit(1, id, DISHES[(id * 5) % 12], id % 2 ? 'Har doim birga bo‘laylik!' : '');
 }
 await db.exec("update guests set started_at = finished_at - (20 + guest_id * 7) * interval '1 second'");
+// Other tables, for the rankings.
+await db.exec(`
+  insert into users (id, code, name) select 400 + i, 'visitor' || lpad(i::text, 2, '0'), 'Mehmon ' || i from generate_series(1, 48) i;
+  insert into users (id, code, name, quiz, hosted_at, ranked)
+    select 300 + i, 'table00' || lpad(i::text, 2, '0'), (array['Shahzoda','Javohir','Madina','Abdulloh','Zarina','Diyor','Sevinch','Islom','Laylo','Umid','Muxlisa Abdurahmonova'])[1 + (i - 1) % 11],
+      (select quiz from users where id = 1), now(), true from generate_series(1, 34) i;
+  insert into guests (host_id, guest_id, dish, step, score, started_at, finished_at)
+    select 300 + h, 400 + g, 'osh', 10, 10 - (g * h) % (2 + h % 5), now() - h * interval '1 minute' - (25 + (g * h) % 50) * interval '1 second', now() - h * interval '1 minute'
+    from generate_series(1, 34) h, generate_series(1, 48) g where g <= greatest(5, 50 - h * 4);`);
 const demoCode = (await store.userById(1)).code;
 
 const shim = `

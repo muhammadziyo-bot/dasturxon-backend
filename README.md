@@ -62,6 +62,12 @@ dishes in `src/art.js`, a copy of the frontend's `art.js`. If it cannot be made 
 A host can answer a guest's note through the bot. The bot passes the reply on and does not store it. It
 reaches only people who started the bot; otherwise the host is told. At most 5 a day to the same guest.
 
+## Rankings
+
+`src/ranking.js`: the most guests, and the best average score (from 5 guests). Ties go to
+whoever reached that many guests first, and to the table whose guests answered faster. A table is listed only after
+its host agrees, in the `ranked` column. After updating from an older version, run `database/schema.sql` again.
+
 ## Is it growing?
 
 Send `/stats` to the bot from the `ADMIN_ID` account. **Growth factor** is how many new tables each
