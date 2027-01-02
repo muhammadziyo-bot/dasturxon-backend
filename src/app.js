@@ -306,10 +306,56 @@ export function createApp({ store, tg, config, log = console }) {
     return answering.get(m.from.id) ?? null;
   }
 
+  // Announcements: /elon with a text shows it to the admin alone, and only /yubor sends it to everyone.
+  let draft = null;
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const announcement = (id, text) => tell(id, text, { inline_keyboard: [
+    [{ text: t.announce.ranking, url: link('reyting'), style: 'success' }],
+    [{ text: t.announce.table, web_app: { url: webUrl }, style: 'primary' }], // or the welcome screen, without a table
+  ] });
+
+  async function announce(text) {
+    let sent = 0;
+    const ids = await store.reachableIds();
+    for (const id of ids) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try { await announcement(id, text); sent++; break; } catch (e) {
+          if (e.code === 403) await store.setCanWrite(id, false);
+          if (e.code !== 429) break; // trying again could deliver it twice
+          await pause((e.retryAfter ?? 5) * 1000);
+        }
+      }
+      await pause(50); // Telegram allows about 30 messages a second
+    }
+    await tell(adminId, t.announce.done(sent, ids.length - sent));
+  }
+
+  /** Returns true if the message was one of the admin's announcement commands. */
+  async function onAdmin(text) {
+    const [command] = text.split(/\s/, 1);
+    if (command === '/elon') {
+      draft = text.slice(command.length).trim() || null;
+      if (!draft) return tell(adminId, t.announce.how);
+      await announcement(adminId, draft);
+      return tell(adminId, t.announce.confirm((await store.reachableIds()).length));
+    }
+    if (command === '/bekor') { draft = null; return tell(adminId, t.announce.cancelled); }
+    if (command === '/yubor') {
+      const ready = draft;
+      draft = null; // first, so the same text can never go out twice
+      if (!ready) return tell(adminId, t.announce.none);
+      await tell(adminId, t.announce.started);
+      announce(ready).catch((e) => log.error('announcement failed:', e.message)); // not awaited: Telegram would resend the command
+      return true;
+    }
+    return false;
+  }
+
   async function onUpdate(update) {
     const m = update.message;
     if (!m?.from || m.chat?.type !== 'private') return;
     const me = await store.upsertUser({ id: m.from.id, name: fullName(m.from), canWrite: true });
+    if (adminId && me.id === adminId && await onAdmin(m.text ?? '')) return;
     const noteBy = /^\/start javob_([a-z0-9]{9})$/.exec(m.text ?? '')?.[1];
     if (noteBy) { await askForReply(me, noteBy); return; }
     const guestCode = answeredGuest(m);

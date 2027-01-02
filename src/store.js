@@ -122,6 +122,8 @@ export function createStore(db) {
       }));
     },
 
+    async reachableIds() { return (await all('select id from users where can_write order by id')).map((r) => Number(r.id)); },
+
     async stats() {
       return one(`select
         (select count(*) from users)::int as users,

@@ -337,6 +337,40 @@ test('rankings list only hosts who agreed, and everyone may play there', async (
   assert.equal((await call(2, 'open')).table.ranked, false);
 });
 
+test('announcements: only the admin, seen first, sent once to those who allow it', async (t) => {
+  const { base, call, sent, blocked } = await setup(t);
+  const from = async (id, text) => {
+    const before = sent.length;
+    await fetch(`${base}/telegram`, { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': webhookSecret(TOKEN) },
+      body: JSON.stringify({ message: { from: { id, first_name: `U${id}` }, chat: { id, type: 'private' }, text } }) });
+    return () => sent.slice(before);
+  };
+  for (const id of [2, 3, 4]) await call(id, 'open');
+  await call(5, 'open', {}, { allows_write_to_pm: undefined });
+  blocked.add(4);
+
+  await from(2, '/elon Salom');
+  await from(2, '/yubor');
+  assert.ok(sent.every((m) => m.chat_id === 2 && m.text !== 'Salom'));
+
+  const preview = (await from(1, '/elon Birinchi qator\n\nIkkinchi 👑'))();
+  assert.deepEqual(preview.map((m) => m.chat_id), [1, 1]);
+  assert.equal(preview[0].text, 'Birinchi qator\n\nIkkinchi 👑');
+  const [[ranking], [table]] = preview[0].reply_markup.inline_keyboard;
+  assert.deepEqual([ranking.url, ranking.style], ['https://t.me/b?startapp=reyting', 'success']);
+  assert.deepEqual([table.web_app.url, table.style], ['https://web.test/', 'primary']);
+  assert.match(preview[1].text, /4 kishiga/);
+
+  const out = await from(1, '/yubor');
+  while (!out().some((m) => /Yetib bormadi/.test(m.text))) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(out().filter((m) => m.text.startsWith('Birinchi')).map((m) => m.chat_id), [1, 2, 3, 4]);
+  assert.match(out().at(-1).text, /Yuborildi: 3\nYetib bormadi: 1/);
+  assert.match((await from(1, '/yubor'))()[0].text, /xabar yo‘q/);
+  await from(1, '/elon Yana');
+  await from(1, '/bekor');
+  assert.match((await from(1, '/yubor'))()[0].text, /xabar yo‘q/);
+});
+
 test('busy hosts are not flooded', async (t) => {
   const { call, host, play, sent } = await setup(t);
   const code = await host(1);

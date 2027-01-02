@@ -68,6 +68,11 @@ reaches only people who started the bot; otherwise the host is told. At most 5 a
 whoever reached that many guests first, and to the table whose guests answered faster. A table is listed only after
 its host agrees, in the `ranked` column. After updating from an older version, run `database/schema.sql` again.
 
+## Announcements
+
+From the `ADMIN_ID` account, send the bot `/elon` followed by a text. It shows you the message and how many
+people would get it. `/yubor` sends it to everyone the bot can message; `/bekor` drops it.
+
 ## Is it growing?
 
 Send `/stats` to the bot from the `ADMIN_ID` account. **Growth factor** is how many new tables each

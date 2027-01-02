@@ -11,6 +11,11 @@ export const t = {
     gone: 'Bu yozuv topilmadi. Uni dasturxoningizdan qayta oching.', textOnly: 'Hozircha faqat matn yubora olasiz. Javobingizni yozib yuboring.',
     tooMany: 'Bu mehmonga bugun yetarlicha javob yozdingiz. Ertaga davom ettiring.', failed: 'Javob yuborilmadi. Birozdan keyin qayta urinib ko‘ring.',
   },
+  announce: {
+    ranking: '🏆 Reytingni ko‘rish', table: '🍽️ Mening dasturxonim', confirm: (n) => `☝️ Xabar shunday ko‘rinadi. ${n} kishiga yuboriladi.\n\nYuborish: /yubor\nBekor qilish: /bekor`,
+    how: 'Matnni buyruqdan keyin yozing:\n/elon Salom, do‘stlar!', none: 'Yuboriladigan xabar yo‘q. Avval /elon buyrug‘i bilan matn yozing.',
+    cancelled: 'Bekor qilindi.', started: 'Yuborilyapti…', done: (sent, lost) => `✅ Yuborildi: ${sent}\nYetib bormadi: ${lost}`,
+  },
   played: (n, s, total) => `${n} quizingizni yechdi: ${s}/10. Dasturxonda ${total} mehmon`,
   beaten: (n, host) => `${n} sizdan o‘zib ketdi va to‘rga o‘tirdi! Dasturxon egasi: ${host}`,
   invite: (n) => `${n} dasturxonga chaqiryapti! 🍽️ Savollarimga javob ber: meni eng yaxshi bilsang, to‘r seniki!`,

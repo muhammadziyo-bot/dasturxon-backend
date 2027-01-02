@@ -7,7 +7,7 @@ export function createTelegram(token) {
       signal: AbortSignal.timeout(10_000),
     });
     const data = await res.json();
-    if (!data.ok) throw Object.assign(new Error(`${method}: ${data.description}`), { code: data.error_code });
+    if (!data.ok) throw Object.assign(new Error(`${method}: ${data.description}`), { code: data.error_code, retryAfter: data.parameters?.retry_after });
     return data.result;
   };
 }
