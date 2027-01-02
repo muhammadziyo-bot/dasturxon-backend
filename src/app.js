@@ -137,6 +137,7 @@ export function createApp({ store, tg, config, log = console }) {
 
   const api = {
     async open(me, { code }) {
+      store.recordVisit(me.id).catch((e) => log.error('visit not recorded:', e.message)); // never worth failing for
       if (isNewTable(code)) code = ''; // the "lay my own table" button
       let host = typeof code === 'string' && code ? await store.hostByCode(code) : null;
       const missing = !!code && !host;

@@ -27,5 +27,6 @@ export const t = {
     dare: (n) => (n ? `${n} natijasidan o‘za olasizmi?` : 'Mendan o‘za olasizmi?'), free: 'To‘r sizni kutyapti!', link: 'Havola shu yerda',
   },
   stats: (s) => `Foydalanuvchilar: ${s.users}\nBot yoza oladiganlar: ${s.reachable}\nDasturxonlar: ${s.hosts} (24 soatda +${s.hosts_today})\n` +
-    `Tugatilgan quizlar: ${s.finished}, boshlangani: ${s.started}\nO‘sish koeffitsiyenti: ${s.k ?? 'bir necha kunlik ma’lumot kerak'}`,
+    `Tugatilgan quizlar: ${s.finished}, boshlangani: ${s.started}\nBugun kirganlar: ${s.today}, shundan qaytib kelganlar: ${s.returned}\n` +
+    `Kecha qo‘shilgan ${s.joined_yesterday} kishidan bugun qaytgani: ${s.back_next_day}\nO‘sish koeffitsiyenti: ${s.k ?? 'bir necha kunlik ma’lumot kerak'}`,
 };

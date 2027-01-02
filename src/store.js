@@ -5,6 +5,8 @@ export const CLOTHS = ['atlas', 'lojuvard', 'anor'];
 export const SEATS_SHOWN = 60;
 export const QUIZ_LENGTH = 10;
 
+const TODAY = "(now() at time zone 'Asia/Tashkent')::date";
+const JOINED = "(u.created_at at time zone 'Asia/Tashkent')::date";
 const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 const newCode = () => Array.from({ length: 9 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
 
@@ -124,6 +126,8 @@ export function createStore(db) {
 
     async reachableIds() { return (await all('select id from users where can_write order by id')).map((r) => Number(r.id)); },
 
+    recordVisit: (id) => all(`insert into visits (day, user_id) values (${TODAY}, $1) on conflict do nothing`, [id]),
+
     async stats() {
       return one(`select
         (select count(*) from users)::int as users,
@@ -132,6 +136,10 @@ export function createStore(db) {
         (select count(*) from guests)::int as started,
         (select count(*) from guests where finished_at is not null)::int as finished,
         (select count(*) from users where hosted_at > now() - interval '1 day')::int as hosts_today,
+        (select count(*) from visits where day = ${TODAY})::int as today,
+        (select count(*) from visits v join users u on u.id = v.user_id where v.day = ${TODAY} and ${JOINED} < ${TODAY})::int as returned,
+        (select count(*) from users u where ${JOINED} = ${TODAY} - 1)::int as joined_yesterday,
+        (select count(*) from visits v join users u on u.id = v.user_id where v.day = ${TODAY} and ${JOINED} = ${TODAY} - 1)::int as back_next_day,
         -- Growth factor: tables brought by each host within 3 days of laying theirs.
         (select round(avg((select count(*) from users c
              where c.invited_by = p.id and c.hosted_at < p.hosted_at + interval '3 days')), 2)

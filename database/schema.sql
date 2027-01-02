@@ -32,7 +32,15 @@ create index if not exists guests_guest on guests (guest_id);
 -- Whether a host lets everyone find their table in the rankings. Null until they are asked.
 alter table users add column if not exists ranked boolean;
 
+-- One row for each day (in Tashkent) someone opened the app, to see who comes back.
+create table if not exists visits (
+  day      date not null,
+  user_id  bigint not null references users (id) on delete cascade,
+  primary key (day, user_id)
+);
+
 -- Supabase exposes public tables through its own web API. RLS with no policies
 -- shuts that door; our server connects directly as the owner and is unaffected.
 alter table users enable row level security;
 alter table guests enable row level security;
+alter table visits enable row level security;

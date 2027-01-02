@@ -78,6 +78,9 @@ people would get it. `/yubor` sends it to everyone the bot can message; `/bekor`
 Send `/stats` to the bot from the `ADMIN_ID` account. **Growth factor** is how many new tables each
 table brings within 3 days. Above 1 it grows by itself; below 1, improve the loop before promoting.
 
+It also shows how many people opened the app today, how many of them had joined on an earlier day, and how
+many of yesterday's newcomers came back. Days are counted in Tashkent time, from when `visits` was added.
+
 ## Before real traffic
 
 - Free Render servers sleep after 15 idle minutes and take about a minute to wake.

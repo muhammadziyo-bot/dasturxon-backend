@@ -371,6 +371,17 @@ test('announcements: only the admin, seen first, sent once to those who allow it
   assert.match((await from(1, '/yubor'))()[0].text, /xabar yo‘q/);
 });
 
+test('stats count who came back, once a day each', async (t) => {
+  const { db, call } = await setup(t);
+  for (const id of [1, 2, 3, 4]) await call(id, 'open');
+  await call(2, 'open');
+  await db.exec(`update users set created_at = now() - interval '1 day' where id in (2, 5);
+                 update users set created_at = now() - interval '9 days' where id = 3;
+                 insert into users (id, code, name, created_at) values (6, 'six', 'U6', now() - interval '1 day')`);
+  const s = await createStore(db).stats();
+  assert.deepEqual([s.today, s.returned, s.joined_yesterday, s.back_next_day], [4, 2, 2, 1]);
+});
+
 test('busy hosts are not flooded', async (t) => {
   const { call, host, play, sent } = await setup(t);
   const code = await host(1);
