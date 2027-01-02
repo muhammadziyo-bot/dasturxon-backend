@@ -1,7 +1,7 @@
 // Everything the bot and the shared picture say. The mini app's own text lives in frontend/i18n.js.
 export const t = {
   start: 'Do‘stlaringiz sizni qanchalik biladi? 10 ta savolli quiz tuzing, havolani ulashing. Eng yaxshi bilgan do‘stingiz dasturxoningiz to‘riga o‘tiradi!',
-  open: 'Boshlash', see: 'Ko‘rish',
+  news: '📣 Yangiliklar kanali', open: 'Boshlash', see: 'Ko‘rish',
   bellOn: '🔔 Tayyor! Dasturxondagi yangiliklarni shu yerga yozib turamiz.', back: 'Dasturxonga qaytish',
   reply: {
     before: '✍️ ', ask: (note) => ` yozuviga javob:\n«${note}»\n\nJavobingizni shu yerga yozing.`, hint: 'Javobingiz…',

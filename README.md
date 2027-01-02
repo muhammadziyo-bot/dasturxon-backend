@@ -74,7 +74,7 @@ From the `ADMIN_ID` account, send the bot `/elon` followed by a text. It shows y
 people would get it. `/yubor` sends it to everyone the bot can message; `/bekor` drops it.
 
 `/kanal` does the same for a post in the news channel. Set `CHANNEL` to its name, like `@name`, and make the
-bot an admin there who can post. Bold text, links and other formatting are kept.
+bot an admin there who can post. The app and the welcome message then link to it too. Bold text, links and other formatting are kept.
 
 ## Is it growing?
 

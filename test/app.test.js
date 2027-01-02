@@ -382,6 +382,16 @@ test('stats count who came back, once a day each', async (t) => {
   assert.deepEqual([s.today, s.returned, s.joined_yesterday, s.back_next_day], [4, 2, 2, 1]);
 });
 
+test('the news channel is linked from the app and the welcome message, if there is one', async (t) => {
+  for (const channel of ['@gap', undefined]) {
+    const { base, call, sent } = await setup(t, { channel });
+    assert.equal((await call(1, 'open')).channel, channel ? 'https://t.me/gap' : null);
+    await fetch(`${base}/telegram`, { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': webhookSecret(TOKEN) },
+      body: JSON.stringify({ message: { from: { id: 2, first_name: 'U2' }, chat: { id: 2, type: 'private' }, text: '/start' } }) });
+    assert.deepEqual(sent.at(-1).reply_markup.inline_keyboard.slice(1).flat().map((b) => b.url), channel ? ['https://t.me/gap'] : []);
+  }
+});
+
 test('channel posts: only the admin, seen first, with formatting kept', async (t) => {
   const run = async (options) => {
     const { base, sent, blocked } = await setup(t, options);

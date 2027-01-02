@@ -57,6 +57,8 @@ export function createApp({ store, tg, config, log = console }) {
   // testMode lifts the fair-play limits: replays, editing a started quiz, and the rate limit.
   const { botToken, botUsername, webUrl, adminId, channel, publicUrl, testMode = false } = config;
   const webOrigin = new URL(webUrl).origin;
+  const channelUrl = channel ? `https://t.me/${channel.replace('@', '')}` : null;
+  const channelRow = channelUrl ? [[{ text: t.news, url: channelUrl }]] : [];
   const link = (code) => `https://t.me/${botUsername}?startapp=${code}`;
 
   // Pictures of tables, by an address nobody can guess. Telegram copies one when it is sent, so
@@ -142,7 +144,7 @@ export function createApp({ store, tg, config, log = console }) {
       let host = typeof code === 'string' && code ? await store.hostByCode(code) : null;
       const missing = !!code && !host;
       if (!host && me.hosted_at) host = me;
-      return { bot: botUsername, me: meView(me), missing, table: host && await view(host, me) };
+      return { bot: botUsername, channel: channelUrl, me: meView(me), missing, table: host && await view(host, me) };
     },
     async host(me, { cloth, quiz }) {
       if (!CLOTHS.includes(cloth)) throw new Refuse('bad_input');
@@ -396,13 +398,13 @@ export function createApp({ store, tg, config, log = console }) {
     if (table) {
       await tg('sendMessage', {
         chat_id: m.chat.id, text: t.bellOn,
-        reply_markup: { inline_keyboard: [[{ text: t.back, url: link(table) }]] },
+        reply_markup: { inline_keyboard: [[{ text: t.back, url: link(table) }], ...channelRow] },
       });
       return;
     }
     await tg('sendMessage', {
       chat_id: m.chat.id, text: t.start,
-      reply_markup: { inline_keyboard: [[{ text: t.open, web_app: { url: webUrl } }]] },
+      reply_markup: { inline_keyboard: [[{ text: t.open, web_app: { url: webUrl }, style: 'success' }], ...channelRow] },
     });
   }
 

@@ -18,7 +18,7 @@ const db = new PGlite();
 await db.exec(await readFile(join(root, 'backend/database/schema.sql'), 'utf8'));
 const store = createStore(db);
 const tg = async (method, params) => { console.log('[telegram]', method, params.text ?? ''); return { id: 'dev' }; };
-const api = createApp({ store, tg, config: { botToken: token, botUsername: 'dasturxon_dev_bot', webUrl: `http://localhost:${port}`, publicUrl: `http://localhost:${port}`, testMode: process.env.TEST_MODE !== 'false' } });
+const api = createApp({ store, tg, config: { botToken: token, botUsername: 'dasturxon_dev_bot', channel: '@dasturxon_news', webUrl: `http://localhost:${port}`, publicUrl: `http://localhost:${port}`, testMode: process.env.TEST_MODE !== 'false' } });
 await new Promise((r) => api.listen(0, '127.0.0.1', r));
 const apiPort = api.address().port;
 
